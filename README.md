@@ -477,6 +477,22 @@ PRs, issues, and ideas welcome — especially:
 so stage 8+ can classify findings automatically. Payloads without verification\
 metadata are noise.
 
+---
+
+<div align="center">
+
+### ⚔ Support the Developer ⚔
+
+*If BB_Run helps your authorized workflow, saves you time, or you just appreciate the project, voluntary donations are deeply appreciated.*
+
+[![PayPal](https://img.shields.io/badge/PayPal-Donate%20to%20VSLBeardedVikingTX-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/VSLBeardedVikingTX)
+
+**☕ [paypal.me/VSLBeardedVikingTX](https://paypal.me/VSLBeardedVikingTX)**
+
+*Donations are strictly voluntary, do not purchase software or commercial rights, and do not constitute proof of purchase. See [LICENSE.md](LICENSE.md).*
+
+</div>
+
 # 📜 License
 MIT — see [LICENSE](license.md). Use it responsibly.
 <div align="center">
@@ -487,3 +503,4 @@ MIT — see [LICENSE](license.md). Use it responsibly.
 
 🌐 Web · 🐙 GitHub · 🏛️ Social
 </div>
+
