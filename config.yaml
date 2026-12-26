@@ -1,0 +1,390 @@
+# =============================================================================
+# BB_Run — Configuration
+# Valhalla Security Labs
+#
+# Principles baked into these defaults:
+#   1. No stage runs at full aggression. You're scanning real bug bounty
+#      targets from a residential IP. Rate-limit or lose access.
+#   2. Every path is overridable. Nothing hardcoded in stages/*.py.
+#   3. Every timeout is explicit. No silent hangs.
+#   4. Artifacts are per-host, per-stage, in a timestamped run dir.
+#   5. --services runs in CANONICAL order, never the order you typed.
+#      Canonical: scope -> httpx -> nmap -> ffuf -> nikto -> nuclei -> zap
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# HTTP request headers — appended to every ffuf/katana/nuclei/zap call.
+# Use this for program-required research headers, auth tokens, or
+# custom user-agents. Keys are header names, values are header values.
+# -----------------------------------------------------------------------------
+http:
+  headers:
+    # Example — uncomment and adjust for programs that require it:
+    # X-HackerOne-Research: beardedvikingtx
+    # Authorization: Bearer YOUR_TOKEN_HERE
+    User-Agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+# -----------------------------------------------------------------------------
+# Paths
+# -----------------------------------------------------------------------------
+paths:
+  seclists: /usr/share/seclists
+
+  wordlists:
+    # Primary directory brute-force list. raft-large is the sweet spot:
+    # ~37k entries, ~10x faster than directory-list-2.3-big while still
+    # finding 90% of what matters on a web app.
+    ffuf_dirs: /usr/share/seclists/Discovery/Web-Content/raft-large-directories.txt
+
+    # File brute-force list. Used as a SECOND ffuf pass, or merged with
+    # the dir list via `-w list1 -w list2` for one sweep.
+    ffuf_files: /usr/share/seclists/Discovery/Web-Content/raft-large-files.txt
+
+    # Fast sanity pass. Smoke test or first-cut on a new host.
+    ffuf_common: /usr/share/seclists/Discovery/Web-Content/common.txt
+
+    # Parameter names for arjun / param discovery (future stage).
+    params: /usr/share/seclists/Discovery/Web-Content/burp-parameter-names.txt
+
+    # Subdomain wordlist — fallback if subfinder is down, or for targeted
+    # brute force on a wildcard that needs it.
+    subdomains: /usr/share/seclists/Discovery/DNS/subdomains-top1million-110000.txt
+
+  # Where each run's workspace lives. Timestamped subdirs created inside.
+  runs_dir: ./runs
+
+# -----------------------------------------------------------------------------
+# Tool binaries
+# Override if a tool isn't on PATH or you keep a custom build
+# (e.g. ~/.local/bin/httpx or ~/go/bin/nuclei).
+# -----------------------------------------------------------------------------
+tools:
+  subfinder: subfinder
+  amass: amass
+  httpx: httpx
+  nmap: nmap
+  ffuf: ffuf
+  katana: katana
+  nikto: nikto
+  nuclei: nuclei
+  zaproxy: zaproxy
+  dnsx: dnsx
+
+# -----------------------------------------------------------------------------
+# Rate limiting & concurrency
+# These numbers keep you from getting banned. Bump per-target ONLY after
+# checking that program's stated rate limits (HackerOne programs publish one).
+# -----------------------------------------------------------------------------
+rate:
+  # httpx: 50 threads / 100 req/s is safe for recon. Higher on a shared IP
+  # (Cloudflare-fronted targets) gets you 429'd fast.
+  httpx_threads: 50
+  httpx_rate_limit: 100
+
+  # ffuf: 40 threads / 100 req/s. ffuf is bandwidth-hungry and WAFs notice
+  # above this on most web apps.
+  ffuf_threads: 40
+  ffuf_rate_limit: 100
+
+  # nuclei: 25 concurrent templates / 100 req/s. Nuclei's default is 25/150,
+  # which is aggressive. This is the conservative tier.
+  nuclei_concurrency: 25
+  nuclei_bulk_size: 25
+  nuclei_rate_limit: 100
+
+  # nmap: -T4 is "aggressive but sane". -T5 gets you spotted by any IDS on
+  # a real bug bounty target. Don't go to -T5.
+  nmap_timing: T4
+  nmap_max_retries: 2
+
+  # zap: Set the Delay and Threads per host
+  zap_threads_per_host: 2      # ZAP default is 2; don't raise without reason
+  zap_delay_ms: 0              # add delay between requests if rate-limited
+
+# -----------------------------------------------------------------------------
+# Stage-specific configuration
+# -----------------------------------------------------------------------------
+
+subfinder:
+  # -all uses every source; -recursive walks sub-subdomains (needed for
+  # *.admin.example.com style scopes).
+  flags:
+    - -all
+    - -recursive
+    - -silent
+  # How long subfinder may take per wildcard base. Large wildcards can
+  # legitimately take 5–15 minutes with -all.
+  timeout_per_wildcard: 900
+
+# -----------------------------------------------------------------------------
+# Scope expansion options (stage 1)
+# -----------------------------------------------------------------------------
+scope:
+  # amass passive as a second source — different data sources than
+  # subfinder, catches hosts subfinder misses. Slower (can add 2-5 min
+  # per wildcard) but higher recall. Off by default; turn on for
+  # high-value targets.
+  amass:
+    enabled: false
+
+  # DNS bruteforce fallback. Only fires when subfinder+amass return
+  # fewer than `min_subdomains_to_skip` results. Expensive (thousands
+  # of DNS queries), noisy on target DNS, and usually only useful on
+  # targets where sources are stale. Off by default.
+  dns_bruteforce:
+    enabled: false
+    min_subdomains_to_skip: 20
+
+httpx:
+  # Which status codes count as "live". 200/201/204 = real. 301/302/307 =
+  # redirect (still worth probing). 401/403 = exists but gated.
+  live_status_codes:
+    - 200
+    - 201
+    - 204
+    - 301
+    - 302
+    - 307
+    - 308
+    - 401
+    - 403
+
+  # Flags passed to httpx. Each adds a field to live_scope.json.
+  flags:
+    - -status-code
+    - -title
+    - -tech-detect
+    - -web-server
+    - -cdn
+    - -cname
+    - -ip
+    - -tls-grab
+    - -favicon
+    - -follow-redirects
+    - -probe
+
+  # httpx -json writes JSONL (one object per line), NOT a JSON array.
+  output_format: jsonl
+
+nmap:
+  # Tier 1 (default) flags — fast, WAF-safe, runs automatically.
+  # --top-ports 1000 is the sweet spot: finds 22/80/443/8080/8443 and most
+  # real services without the noise of a full -p- sweep.
+  tier1:
+    timing: T4
+    max_retries: 2
+    top_ports: 1000
+    scripts:
+      - http-waf-detect
+      - http-waf-fingerprint
+      - http-methods
+      - ssl-cert
+
+  # Tier 2 (opt-in) — full 65,535 TCP ports. Only run on hosts you
+  # explicitly flag. Evasion flags default OFF; turn on per-target if
+  # the program allows it and you're being rate-limited.
+  tier2:
+    enabled: false
+    # Hostnames or IPs to run Tier 2 against. Populate manually after
+    # reviewing Tier 1 results.
+    hosts: []
+    timing: T2
+    scan_delay: "200ms"
+    max_retries: 1
+    # Evasion — each adds noise/risk. Enable only when authorized.
+    fragment: false        # -f : fragment packets [citation:4]
+    decoy: false           # -D RND:5 : 5 random decoys [citation:3]
+    source_port: false     # --source-port 53
+    data_length: 0         # --data-length N (0 = disabled)
+
+  # Cache scans by IP, not hostname. Three subdomains on one IP = one scan.
+  cache_by_ip: true
+  # nmap has no native JSON. We run -oX (XML) and convert via nmap2json.
+  output_format: xml
+
+ffuf:
+  match_codes: "200,204,301,302,307,308,401,403"
+  auto_calibrate: true
+  filter_size: 0
+  filter_codes: "404"
+  recursion: true
+  recursion_depth: 2
+  crawl:
+    enabled: true
+    depth: 3
+    max_urls_per_host: 500
+    flags:
+      - -jc
+      - -kf
+
+nikto:
+  # Test categories (Tuning). 1-9 + a-e = all categories.
+  # 1=Interesting File, 2=Misconfiguration, 3=Info Disclosure,
+  # 4=Injection (XSS/Script/HTML), 5=RFI inside web root,
+  # 6=DoS, 7=RFI server-wide, 8=Command Execution,
+  # 9=SQL Injection, a=Auth Bypass, b=Software ID,
+  # c=Remote Source Inclusion, d=WebService, e=Admin Console
+  tuning: "123456789"
+
+  # Maximum scan duration per host. Without this, Nikto can run for hours
+  # on complex apps [citation:5].
+  maxtime: "10m"
+
+  # Seconds to pause between each test. Rate-limit / reduce detection.
+  # Set to 0 or omit for no pause (faster but louder).
+  pause: 0
+
+  # Per-request timeout (default is 10s in Nikto).
+  timeout: 10
+
+  # User-Agent override. If not set, uses Nikto's default (fingerprintable).
+  # Set to a browser UA to blend in slightly better.
+  user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+  # IDS/WAF evasion technique(s). Comma-separated digits 1-9, A, B.
+  # OFF by default — only enable if the program allows it and you're
+  # being rate-limited [citation:5][citation:13].
+  # 1=Random URI encoding, 2=Directory self-ref, 3=Premature URL ending,
+  # 4=Prepend long random string, 5=Fake parameter, 6=TAB as spacer,
+  # 7=Random case, 8=Windows dir separator, A=CR spacer, B=Binary spacer
+  evasion: ""
+
+  # Follow 3xx redirects.
+  follow_redirects: false
+
+  output_format: json
+
+nuclei:
+  # Which severities to run. "info" is noise on large scopes — excluded
+  # by default. Add it back per-target when doing manual deep-dives.
+  severity: "low,medium,high,critical"
+
+  # Tags to exclude. "dos" and "fuzz" templates are dangerous/noisy and
+  # nuclei excludes them by default anyway [citation:8]. Belt-and-suspenders.
+  exclude_tags:
+    - dos
+    - fuzz
+
+  # Per-request timeout (seconds). Nuclei default is 5; 10 is safer for
+  # slow targets.
+  request_timeout: 10
+
+  # Retry failed requests. Nuclei default is 1.
+  retries: 1
+
+  # Extra flags passed verbatim. -stats gives a live counter; -silent
+  # keeps stdout clean (we log via Runner, not nuclei's stdout).
+  flags:
+    - -stats
+    - -silent
+
+  # Omit raw request/response pairs from JSONL output. Saves disk space;
+  # findings still have matched-at and extracted-results.
+  omit_raw: true
+
+  # Follow 3xx redirects for http templates.
+  follow_redirects: false
+
+  # Template selection (optional). If empty, nuclei runs its default
+  # template set (all non-excluded templates).
+  # templates:
+  #   - http/cves/
+  #   - http/misconfiguration/
+  tags: []
+  templates: []
+
+  output_format: jsonl
+
+zap:
+  # Authentication — form-based by default.
+  # CRITICAL: ZAP does NOT register accounts. You must create the account
+  # manually on the target, put the credentials here, and set
+  # credentials_verified: true. The _ensure_account() hook is where
+  # automatic registration would go (not implemented).
+  authentication:
+    enabled: false          # set true to enable authenticated scans
+    method: "form"          # "form" | "browser"
+    login_page_url: ""      # e.g. "https://mycitadel.lol/login"
+    login_request_data: "username={%username%}&password={%password%}"
+    username_parameter: "username"
+    password_parameter: "password"
+    logged_in_regex: "Logout|Sign Out|Dashboard"
+    logged_out_regex: "Login|Sign In"
+    username: "bb_run@valhallasecuritylabs.com"
+    password: ""            # put the real password here (or use env var)
+    credentials_verified: false  # set true after manually confirming account works
+
+  # Spider settings
+  spider:
+    max_duration_minutes: 5
+    max_depth: 5
+    max_children: 0
+
+  # Ajax/Client spider — essential for SPAs (mycitadel.lol is likely
+  # JS-heavy; classic spider alone misses most routes) [citation:13]
+  ajax_spider:
+    enabled: true
+    max_duration_minutes: 3
+    browser: "chrome-headless"
+
+  passive_wait:
+    max_duration_minutes: 10
+
+  # Active scan — the actual attacks. Bounded per-host.
+  active_scan:
+    enabled: true
+    policy: "Default Policy"
+    max_duration_minutes: 30
+    max_rule_duration_minutes: 5
+
+  output_format: json
+
+sqli:
+  payloads_file: "payloads/sqli_payloads.json"
+  rate_limit_seconds: 1.0
+  max_requests_per_host: 200
+  max_pages_per_host: 50
+  request_timeout: 10
+  allow_destructive: false     # NEVER true on live targets
+
+# -----------------------------------------------------------------------------
+# Timeouts (seconds) — per stage, per host where applicable.
+# Every subprocess call in lib/runner.py takes a timeout from here.
+# -----------------------------------------------------------------------------
+timeouts:
+  scope: 900        # whole stage (subfinder per wildcard is inside this)
+  httpx: 1800       # whole stage
+  nmap: 1800        # per host
+  ffuf: 1800        # per host (dirs pass)
+  katana: 900       # per host
+  nikto: 1200       # per host
+  nuclei: 1800      # per host
+  zap: 3600         # per host (active scan is slow)
+
+# -----------------------------------------------------------------------------
+# Output / logging
+# -----------------------------------------------------------------------------
+logging:
+  # Each run writes events.jsonl (machine-readable) plus bb_run.log (human).
+  event_log: events.jsonl
+  human_log: bb_run.log
+  # Log level for the human log: DEBUG | INFO | WARN | ERROR
+  level: INFO
+
+# -----------------------------------------------------------------------------
+# Safety rails
+# -----------------------------------------------------------------------------
+safety:
+  # Refuse to run if a target resolves to one of these (protects you from
+  # accidentally scanning private infra or your own LAN when a domain
+  # mis-resolves). Add your own internal CIDRs here if needed.
+  deny_cidrs:
+    - 127.0.0.0/8
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+
+  # If a stage hits this many consecutive errors on distinct hosts, abort
+  # the stage (prevents an accidental 500-host death spiral).
+  max_consecutive_errors: 25
