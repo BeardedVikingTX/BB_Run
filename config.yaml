@@ -61,7 +61,7 @@ paths:
 tools:
   subfinder: subfinder
   amass: amass
-  httpx: httpx
+  httpx: httpx-toolkit
   nmap: nmap
   ffuf: ffuf
   katana: katana

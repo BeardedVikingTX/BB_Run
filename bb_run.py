@@ -6,7 +6,7 @@ Valhalla Security Labs
 Orchestrator for the BB_Run bug bounty pipeline.
 
 Canonical stage order (NEVER deviates, regardless of --services input order):
-    scope -> httpx -> nmap -> ffuf -> nikto -> nuclei -> zap
+    scope -> httpx -> nmap -> ffuf -> nikto -> nuclei -> zap -> sqli
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from stages import (
     stage05_nikto,
     stage06_nuclei,
     stage07_zap,
+    stage08_sqli,
 )
 
 
@@ -36,7 +37,7 @@ from stages import (
 # Constants
 # -----------------------------------------------------------------------------
 
-CANONICAL_ORDER = ["scope", "httpx", "nmap", "ffuf", "nikto", "nuclei", "zap"]
+CANONICAL_ORDER = ["scope", "httpx", "nmap", "ffuf", "nikto", "nuclei", "zap", "sqli"]
 
 STAGE_DEPS = {
     "scope":  None,
@@ -46,6 +47,7 @@ STAGE_DEPS = {
     "nikto":  "httpx",
     "nuclei": "httpx",
     "zap":    "httpx",
+    "sqli":   "httpx",
 }
 
 STAGE_LABELS = {
@@ -56,6 +58,7 @@ STAGE_LABELS = {
     "nikto":  "Nikto Web Scan",
     "nuclei": "Nuclei Templates",
     "zap":    "ZAP Active Scan",
+    "sqli":   "SQL Injection Audit",
 }
 
 STAGE_RUNES = {
@@ -66,6 +69,7 @@ STAGE_RUNES = {
     "nikto":  "ᚲ",
     "nuclei": "ᚢ",
     "zap":    "ᛉ",
+    "sqli":   "ᛏ",
 }
 
 
@@ -105,7 +109,6 @@ PALETTE = {
 
 
 def c(name: str, bold: bool = False) -> str:
-    """Return a parseable hex style string for a named palette color."""
     hex_c = PALETTE.get(name, PALETTE["white"])
     return f"bold {hex_c}" if bold else hex_c
 
@@ -128,7 +131,8 @@ BANNER_ART = r"""
 
                     ⚔  V A L H A L L A  ⚔
                  S E C U R I T Y   L A B S
-
+                 WEB: https://valhallasecuritylabs.com
+                 GIT: https://github.com/BeardedVikingTX
             "Skál — and may your findings be plenty"
 
                   ✦ ᛟᛞᛁᚾ ᛒᛚᛖᛋᛋ ᛏᚺᛁᛋ ᚱᚢᚾ ✦
@@ -136,7 +140,6 @@ BANNER_ART = r"""
 
 
 def render_banner(console) -> None:
-    """Draw the banner with a brief color-cycling boot effect."""
     color_names = [
         "purple", "blue", "cyan", "green",
         "yellow", "orange", "red", "pink",
@@ -179,6 +182,7 @@ def check_dependencies(stages: list[str], run_dir: Path) -> tuple[bool, list[str
         "nikto":  ARTIFACTS["live_scope"],
         "nuclei": ARTIFACTS["live_scope"],
         "zap":    ARTIFACTS["live_scope"],
+        "sqli":   ARTIFACTS["live_scope"],
     }
 
     missing: list[str] = []
@@ -254,6 +258,10 @@ def run_stage_dispatch(
         )
     if stage == "zap":
         return stage07_zap.run_stage(
+            runner, run_dir / ARTIFACTS["live_scope"], run_dir, cfg, force=force
+        )
+    if stage == "sqli":
+        return stage08_sqli.run_stage(
             runner, run_dir / ARTIFACTS["live_scope"], run_dir, cfg, force=force
         )
     raise ValueError(f"unknown stage: {stage}")
